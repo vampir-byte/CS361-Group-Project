@@ -1,0 +1,41 @@
+{% extends 'office_hours/staff_base.html' %}
+{% block title %}Review office hours{% endblock %}
+{% block content %}
+<div class="heading">
+  <div><h1>Review office hours</h1><p class="muted">Pending proposals for the courses you teach. Times are in {{ timezone_label }}.</p></div>
+</div>
+<form class="search" method="get">
+  <label for="{{ filter_form.course.id_for_label }}">Course</label>
+  <div>{{ filter_form.course }}<button type="submit">Filter</button><a href="{% url 'review_office_hours' %}">Clear</a></div>
+  {{ filter_form.course.errors }}
+</form>
+{% for error in errors %}<p class="notice error" role="alert">{{ error }}</p>{% endfor %}
+<div class="table-frame"><table>
+  <thead><tr><th scope="col">Course</th><th scope="col">Staff</th><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Meeting link</th><th scope="col">Decision</th></tr></thead>
+  <tbody>
+  {% for hour in proposals %}
+    <tr>
+      <td>{{ hour.assignment.course.course_number }}</td>
+      <td>{% firstof hour.assignment.user.get_full_name hour.assignment.user.email %} ({{ hour.assignment.get_role_display }})</td>
+      <td>{{ hour.date|date:'D, M j, Y' }}</td>
+      <td>{{ hour.start_time|time:'g:i A' }} – {{ hour.end_time|time:'g:i A' }}</td>
+      <td><a href="{{ hour.meeting_url }}" rel="noopener noreferrer" target="_blank">{{ hour.meeting_url }}</a></td>
+      <td>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="proposal_id" value="{{ hour.pk }}">
+          <label for="note-{{ hour.pk }}">Note (optional)</label>
+          <textarea id="note-{{ hour.pk }}" name="review_note" rows="2" maxlength="1000">{% if hour.pk == failed_id %}{{ failed_note }}{% endif %}</textarea>
+          <div class="actions">
+            <button type="submit" name="decision" value="APPROVE">Approve</button>
+            <button type="submit" name="decision" value="REJECT" class="secondary">Reject</button>
+          </div>
+        </form>
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">No proposals are waiting for review.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

@@ -90,13 +90,48 @@ class OfficeHour(TimeRange):
     class Status(models.TextChoices):
         SCHEDULED = "scheduled", "Scheduled"
         CANCELED = "canceled", "Canceled"
+        # PB-10: staff propose office hours; an instructor reviews them (PB-14).
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    # Statuses that hold the staff member's time, so new proposals may not overlap them.
+    BLOCKING_STATUSES = (Status.SCHEDULED, Status.PENDING, Status.APPROVED)
 
     assignment = models.ForeignKey(StaffAssignment, on_delete=models.CASCADE, related_name="office_hours")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.SCHEDULED)
+    meeting_url = models.URLField(max_length=500, blank=True)
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="reviewed_office_hours",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
 
     class Meta(TimeRange.Meta):
         abstract = False
         constraints = [models.CheckConstraint(condition=Q(end_time__gt=F("start_time")), name="office_hour_positive_range")]
+
+
+class TimeSlot(models.Model):
+    """PB-14: one 15-minute block of an approved office hour, open for booking.
+
+    Times are wall-clock times on the office hour's date, like OfficeHour.
+    """
+
+    office_hour = models.ForeignKey(OfficeHour, on_delete=models.CASCADE, related_name="slots")
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    is_open = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["start_time"]
+        constraints = [
+            models.UniqueConstraint(fields=["office_hour", "start_time"], name="time_slot_unique_start"),
+            models.CheckConstraint(condition=Q(end_time__gt=F("start_time")), name="time_slot_positive_range"),
+        ]
+
+    def __str__(self):
+        return f"{self.office_hour.date} {self.start_time:%H:%M}-{self.end_time:%H:%M}"
 
 
 class Reservation(models.Model):

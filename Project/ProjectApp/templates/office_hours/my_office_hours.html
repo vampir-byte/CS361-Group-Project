@@ -1,0 +1,26 @@
+{% extends 'office_hours/staff_base.html' %}
+{% block title %}My office hours{% endblock %}
+{% block content %}
+<div class="heading">
+  <div><h1>My office hours</h1><p class="muted">Times are in {{ timezone_label }}.</p></div>
+  {% if can_propose %}<a class="button" href="{% url 'propose_office_hours' %}">Propose office hours</a>{% endif %}
+</div>
+{% if not can_propose %}<p class="muted">You are not assigned to any courses yet, so you cannot propose office hours.</p>{% endif %}
+<div class="table-frame"><table>
+  <thead><tr><th scope="col">Course</th><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Meeting link</th><th scope="col">Status</th><th scope="col">Review note</th></tr></thead>
+  <tbody>
+  {% for hour in hours %}
+    <tr>
+      <td>{{ hour.assignment.course.course_number }}</td>
+      <td>{{ hour.date|date:'D, M j, Y' }}</td>
+      <td>{{ hour.start_time|time:'g:i A' }} – {{ hour.end_time|time:'g:i A' }}</td>
+      <td>{% if hour.meeting_url %}<a href="{{ hour.meeting_url }}" rel="noopener noreferrer" target="_blank">{{ hour.meeting_url }}</a>{% else %}{{ hour.location }}{% endif %}</td>
+      <td>{{ hour.get_status_display }}</td>
+      <td>{{ hour.review_note|default:"—" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">You haven't proposed any office hours yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

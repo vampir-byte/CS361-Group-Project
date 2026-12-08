@@ -2,17 +2,18 @@ import logging
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, IntegrityError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
+from django.utils.dateformat import format as format_date
 from django.views import View
 
 from . import services
-from .forms import AvailabilityFormSet, CourseForm
-from .models import Course, StaffAssignment
-from .roles import is_administrator
+from .forms import AvailabilityFormSet, CourseForm, OfficeHourProposalForm, ReviewDecisionForm, ReviewFilterForm
+from .models import Course, OfficeHour, StaffAssignment
+from .roles import is_administrator, is_instructor, is_office_hours_staff
 
 
 logger = logging.getLogger(__name__)
@@ -122,3 +123,124 @@ class CourseDeleteView(AdministratorRequiredMixin, View):
             return render(request, "courses/delete.html", {"course": course, "error": "The course could not be deleted. Please try again."})
         messages.success(request, f"Course {course.course_number} was deleted successfully.")
         return redirect("courses:list")
+
+
+# ---------------------------------------------------------------------------
+# PB-10: Propose office hours for my courses (P11 My office hours, P12 Propose)
+# ---------------------------------------------------------------------------
+
+class OfficeHoursStaffRequiredMixin(LoginRequiredMixin, UserPassesTestMixin):
+    """Anonymous users go to the login page; other roles get the 403 page."""
+
+    login_url = reverse_lazy("login")
+    permission_denied_message = "Only instructors and TAs can propose office hours."
+
+    def test_func(self):
+        return is_office_hours_staff(self.request.user)
+
+    def handle_no_permission(self):
+        if not self.request.user.is_authenticated:
+            return super().handle_no_permission()
+        return render(self.request, "403.html", {"permission_message": self.get_permission_denied_message()}, status=403)
+
+
+class MyOfficeHoursView(OfficeHoursStaffRequiredMixin, View):
+    def get(self, request):
+        hours = (
+            OfficeHour.objects.filter(assignment__user=request.user)
+            .select_related("assignment__course")
+            .order_by("date", "start_time")
+        )
+        return render(request, "office_hours/my_office_hours.html", {
+            "hours": hours,
+            "can_propose": services.assigned_courses(request.user).exists(),
+            "timezone_label": services.OFFICE_HOURS_TZ_LABEL,
+        })
+
+
+class OfficeHourProposalView(OfficeHoursStaffRequiredMixin, View):
+    def get(self, request):
+        return self.render_form(request, OfficeHourProposalForm(user=request.user))
+
+    def post(self, request):
+        form = OfficeHourProposalForm(request.POST, user=request.user)
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                services.create_proposal(
+                    staff=request.user, course=data["course"], day=data["date"],
+                    start_time=data["start_time"], end_time=data["end_time"], url=data["meeting_url"],
+                )
+            except ValidationError as error:
+                form.add_service_errors(error)
+            except DatabaseError:
+                logger.exception("Office hour proposal failed")
+                form.add_error(None, "The office hours could not be submitted. Please try again.")
+            else:
+                messages.success(request, "Office hours submitted for approval.")
+                return redirect("my_office_hours")
+        return self.render_form(request, form)
+
+    def render_form(self, request, form):
+        return render(request, "office_hours/propose.html", {
+            "form": form, "timezone_label": services.OFFICE_HOURS_TZ_LABEL,
+        })
+
+
+# ---------------------------------------------------------------------------
+# PB-14: Approve proposed office hours (P13 Review office hours)
+# ---------------------------------------------------------------------------
+
+class InstructorRequiredMixin(OfficeHoursStaffRequiredMixin):
+    permission_denied_message = "Only instructors can review office hours."
+
+    def test_func(self):
+        return is_instructor(self.request.user)
+
+
+class OfficeHourReviewView(InstructorRequiredMixin, View):
+    def get(self, request):
+        return self.render_page(request, ReviewFilterForm(request.GET or None, instructor=request.user))
+
+    def post(self, request):
+        filter_form = ReviewFilterForm(request.GET or None, instructor=request.user)
+        form = ReviewDecisionForm(request.POST)
+        if not form.is_valid():
+            return self.render_page(request, filter_form, errors=["Choose a proposal to review."])
+        data = form.cleaned_data
+        try:
+            hour = services.review_proposal(
+                instructor=request.user, proposal_id=data["proposal_id"],
+                decision=data["decision"], note=data["review_note"],
+            )
+        except PermissionDenied as error:
+            return render(request, "403.html", {"permission_message": str(error)}, status=403)
+        except ValidationError as error:
+            return self.render_page(request, filter_form, errors=error.messages, failed=form)
+        except DatabaseError:
+            logger.exception("Office hour review failed")
+            return self.render_page(request, filter_form, errors=["The review could not be saved. Please try again."], failed=form)
+        messages.success(request, self.success_message(hour))
+        return redirect(request.get_full_path())  # same page and course filter (N16)
+
+    def render_page(self, request, filter_form, errors=None, failed=None):
+        return render(request, "office_hours/review.html", {
+            "filter_form": filter_form,
+            "proposals": services.review_queue(request.user, filter_form.selected_course()),
+            "errors": errors or [],
+            "failed_id": failed.cleaned_data["proposal_id"] if failed else None,
+            "failed_note": failed.cleaned_data["review_note"] if failed else "",
+            "timezone_label": services.OFFICE_HOURS_TZ_LABEL,
+        })
+
+    @staticmethod
+    def success_message(hour):
+        when = (
+            f"{format_date(hour.date, 'D, M j')}, "
+            f"{format_date(hour.start_time, 'g:i A')}–{format_date(hour.end_time, 'g:i A')}"
+        )
+        course = hour.assignment.course.course_number
+        if hour.status == OfficeHour.Status.APPROVED:
+            count = hour.slots.count()
+            return f"Approved {course} office hours on {when}: {count} time slot{'s' if count != 1 else ''} created."
+        return f"Rejected {course} office hours on {when}."

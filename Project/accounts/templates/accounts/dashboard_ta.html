@@ -1,1 +1,10 @@
 {% extends 'accounts/dashboard.html' %}
+{% block dashboard_content %}
+  <div class="dashboard-grid">
+    <section class="card task-card">
+      <h2>Office hours</h2>
+      <p class="muted">Propose office hours for your courses and see whether they were approved.</p>
+      <a class="button" href="{% url 'my_office_hours' %}">My office hours</a>
+    </section>
+  </div>
+{% endblock %}

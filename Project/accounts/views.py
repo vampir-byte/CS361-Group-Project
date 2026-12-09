@@ -1,17 +1,17 @@
 from django.contrib import messages
-from django.contrib.auth import get_user_model, login
+from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.models import Group
-from django.db import transaction
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from .forms import CreateStaffAccountForm, EmailLoginForm
-from .services import authenticate_user, end_user_session, get_dashboard_url_name, user_has_role
-
-
-User = get_user_model()
+from .forms import EmailLoginForm
+from .services import (
+    authenticate_user,
+    end_user_session,
+    get_dashboard_url_name,
+    user_has_role,
+)
 
 
 def login_view(request):
@@ -114,56 +114,3 @@ def protected_view_example(request):
     return render(request, "accounts/protected_page.html", {"user": request.user})
 
 
-@login_required
-def create_staff_account(request):
-    """Allow administrators to create Instructor and TA accounts."""
-    # Only superusers can create staff accounts.
-    if not request.user.is_superuser:
-        return render(
-            request,
-            "403.html",
-            {"permission_message": "You are not authorized to create staff accounts."},
-            status=403,
-        )
-
-    if request.method == "POST":
-        form = CreateStaffAccountForm(request.POST)
-
-        if form.is_valid():
-            name = form.cleaned_data["name"]
-            email = form.cleaned_data["email"]
-            role = form.cleaned_data["role"]
-
-            if role == "instructor":
-                group_name = "Instructor"
-                user_role = User.Role.LECTURER
-            else:
-                group_name = "TA"
-                user_role = User.Role.TA
-
-            try:
-                with transaction.atomic():
-                    group, _ = Group.objects.get_or_create(name=group_name)
-
-                    user = User.objects.create_user(
-                        username=email,
-                        email=email,
-                        first_name=name,
-                        role=user_role,
-                        is_staff=True,
-                    )
-
-                    user.set_unusable_password()
-                    user.save()
-                    user.groups.add(group)
-
-                messages.success(request, f"{group_name} account created successfully.")
-                return redirect("admin_dashboard")
-            except Exception:
-                messages.error(request, "Account creation failed. Please try again.")
-        else:
-            messages.error(request, "Please correct the errors below.")
-    else:
-        form = CreateStaffAccountForm()
-
-    return render(request, "accounts/staff/create_staff_account.html", {"form": form})

@@ -343,7 +343,7 @@ class UnauthorizedAccessTests(PB4Base):
 # Form-level unit tests (no client, no views)
 # ---------------------------------------------------------------------
 
-from accounts.forms import CreateStaffAccountForm
+from ProjectApp.forms import CreateStaffAccountForm
 
 class CreateStaffAccountFormTests(TestCase):
     def setUp(self):

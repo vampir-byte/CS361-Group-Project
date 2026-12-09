@@ -2,6 +2,10 @@ import logging
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.contrib.auth import get_user_model
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.models import Group
+from django.db import transaction
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError
 from django.db.models import Q
@@ -10,10 +14,11 @@ from django.urls import reverse_lazy
 from django.views import View
 
 from . import services
-from .forms import AvailabilityFormSet, CourseForm
+from .forms import AvailabilityFormSet, CourseForm, CreateStaffAccountForm
 from .models import Course, StaffAssignment
 from .roles import is_administrator
 
+User = get_user_model()
 
 logger = logging.getLogger(__name__)
 POSITIONS = (("instructor", "Instructor", StaffAssignment.Role.INSTRUCTOR), ("ta1", "TA 1", StaffAssignment.Role.TA), ("ta2", "TA 2", StaffAssignment.Role.TA))
@@ -105,6 +110,7 @@ class CourseDeleteView(AdministratorRequiredMixin, View):
             return self.missing_course(request)
         return render(request, "courses/delete.html", {"course": course})
 
+
     def post(self, request, pk):
         course = Course.objects.filter(pk=pk).first()
         if course is None:
@@ -122,3 +128,56 @@ class CourseDeleteView(AdministratorRequiredMixin, View):
             return render(request, "courses/delete.html", {"course": course, "error": "The course could not be deleted. Please try again."})
         messages.success(request, f"Course {course.course_number} was deleted successfully.")
         return redirect("courses:list")
+@login_required
+def create_staff_account(request):
+    """Allow administrators to create Instructor and TA accounts."""
+    # Only superusers can create staff accounts.
+    if not request.user.is_superuser:
+        return render(
+            request,
+            "403.html",
+            {"permission_message": "You are not authorized to create staff accounts."},
+            status=403,
+        )
+
+    if request.method == "POST":
+        form = CreateStaffAccountForm(request.POST)
+
+        if form.is_valid():
+            name = form.cleaned_data["name"]
+            email = form.cleaned_data["email"]
+            role = form.cleaned_data["role"]
+
+            if role == "instructor":
+                group_name = "Instructor"
+                user_role = User.Role.LECTURER
+            else:
+                group_name = "TA"
+                user_role = User.Role.TA
+
+            try:
+                with transaction.atomic():
+                    group, _ = Group.objects.get_or_create(name=group_name)
+
+                    user = User.objects.create_user(
+                        username=email,
+                        email=email,
+                        first_name=name,
+                        role=user_role,
+                        is_staff=True,
+                    )
+
+                    user.set_unusable_password()
+                    user.save()
+                    user.groups.add(group)
+
+                messages.success(request, f"{group_name} account created successfully.")
+                return redirect("admin_dashboard")
+            except Exception:
+                messages.error(request, "Account creation failed. Please try again.")
+        else:
+            messages.error(request, "Please correct the errors below.")
+    else:
+        form = CreateStaffAccountForm()
+
+    return render(request, "accounts/staff/create_staff_account.html", {"form": form})

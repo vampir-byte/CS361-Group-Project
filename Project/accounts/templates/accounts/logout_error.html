@@ -1,18 +1,15 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <title>Logout problem</title>
-  </head>
-  <body>
-    <main>
-      <h1>{{ error_message }}</h1>
-      <p role="alert">{{ session_status }}</p>
-      <p>{{ retry_action }}</p>
-      <form method="post" action="{% url 'logout' %}">
-        {% csrf_token %}
-        <button type="submit">Retry logout</button>
-      </form>
-    </main>
-  </body>
-</html>
+{% extends 'office_hours/base.html' %}
+{% block title %}Logout problem{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block header_actions %}{% endblock %}
+{% block content %}
+  <section class="card">
+    <h1>{{ error_message }}</h1>
+    <p class="notice error" role="alert">{{ session_status }}</p>
+    <p>{{ retry_action }}</p>
+    <form method="post" action="{% url 'logout' %}">
+      {% csrf_token %}
+      <button type="submit">Retry logout</button>
+    </form>
+  </section>
+{% endblock %}

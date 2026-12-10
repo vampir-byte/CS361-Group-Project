@@ -1,3 +1,9 @@
-{% extends 'courses/base.html' %}
+{% extends 'office_hours/base.html' %}
 {% block title %}Access denied{% endblock %}
-{% block content %}<h1>Access denied</h1><p>Administrator privileges are required to manage courses.</p>{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block content %}
+  <section class="card">
+    <h1>Access denied</h1>
+    <p>{{ permission_message|default:"Administrator privileges are required to manage courses." }}</p>
+  </section>
+{% endblock %}

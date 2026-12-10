@@ -40,9 +40,17 @@ class EmailLoginForm(forms.Form):
 class CreateStaffAccountForm(forms.Form):
     """Validate the information needed to create an instructor or TA."""
 
-    name = forms.CharField(max_length=150, required=True)
-    email = forms.EmailField(required=True)
-    role = forms.CharField(max_length=20, required=True)
+    name = forms.CharField(label="Full Name", max_length=150, required=True)
+    email = forms.EmailField(label="Email Address", required=True)
+    role = forms.CharField(
+        max_length=20,
+        required=True,
+        widget=forms.Select(choices=[
+            ("", "Select a role"),
+            ("instructor", "Instructor"),
+            ("ta", "Teaching Assistant"),
+        ]),
+    )
 
     def clean_name(self):
         name = self.cleaned_data.get("name", "").strip()

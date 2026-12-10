@@ -1,50 +1,27 @@
-
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Create Staff Account</title>
-</head>
-<body>
-
-    <h1>Create Staff Account</h1>
-
-    {% if messages %}
-        {% for message in messages %}
-            <p role="alert">{{ message }}</p>
-        {% endfor %}
-    {% endif %}
-
-    <form method="POST">
-        {% csrf_token %}
-
-        <div>
-            <label for="{{ form.name.id_for_label }}">Full Name</label>
-            {{ form.name }}
-            {{ form.name.errors }}
+{% extends 'office_hours/base.html' %}
+{% block title %}Create Staff Account{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block content %}
+  <p class="back-link"><a href="{% url 'admin_dashboard' %}">Back to Dashboard</a></p>
+  <div class="page-intro">
+    <h1>Create staff account</h1>
+    <p class="muted">Add an instructor or teaching assistant to the directory.</p>
+  </div>
+  <section class="card">
+    <form method="post">
+      {% csrf_token %}
+      {{ form.non_field_errors }}
+      {% for field in form %}
+        <div class="field">
+          {{ field.label_tag }}
+          {{ field }}
+          {{ field.errors }}
         </div>
-
-        <div>
-            <label for="{{ form.email.id_for_label }}">Email Address</label>
-            {{ form.email }}
-            {{ form.email.errors }}
-        </div>
-
-        <div>
-            <label for="{{ form.role.id_for_label }}">Role</label>
-            <select name="role" id="{{ form.role.id_for_label }}" required>
-                <option value="">Select a role</option>
-                <option value="instructor">Instructor</option>
-                <option value="ta">Teaching Assistant</option>
-            </select>
-            {{ form.role.errors }}
-        </div>
-
-        <button type="submit">Create Staff Account</button>
+      {% endfor %}
+      <div class="actions">
+        <button type="submit">Create staff account</button>
+        <a class="button secondary" href="{% url 'admin_dashboard' %}">Cancel</a>
+      </div>
     </form>
-
-    <p><a href="{% url 'admin_dashboard' %}">Back to Dashboard</a></p>
-
-</body>
-</html>
+  </section>
+{% endblock %}

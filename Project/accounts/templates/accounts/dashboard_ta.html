@@ -1,17 +1,1 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <title>TA Dashboard</title>
-  </head>
-  <body>
-    <main>
-      <h1>TA Dashboard</h1>
-      <p>You are signed in.</p>
-      <form method="post" action="{% url 'logout' %}">
-        {% csrf_token %}
-        <button type="submit">Log out</button>
-      </form>
-    </main>
-  </body>
-</html>
+{% extends 'accounts/dashboard.html' %}

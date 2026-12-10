@@ -1,17 +1,9 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <title>{{ role }} Dashboard</title>
-  </head>
-  <body>
-    <main>
-      <h1>{{ role }} Dashboard</h1>
-      <p>You are signed in.</p>
-      {% if role == "Admin" and user.is_authenticated and user.is_active and user.role == "admin" %}
-        <p><a href="{% url 'courses:list' %}">Manage courses</a></p>
-        <p><a href="{% url 'create_staff_account' %}">Create Staff Account</a></p>
-      {% endif %}
-    </main>
-  </body>
-</html>
+{% extends 'office_hours/base.html' %}
+{% block title %}{{ role }} Dashboard{% endblock %}
+{% block content %}
+  <div class="page-intro">
+    <h1>{{ role }} Dashboard</h1>
+    <p class="muted">Signed in as {{ user.email }}.</p>
+  </div>
+  {% block dashboard_content %}{% endblock %}
+{% endblock %}

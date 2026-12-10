@@ -1,0 +1,607 @@
+"""
+Acceptance tests: Staff Account Management (create / edit / delete)
+
+Derived from the "Staff Account Management - Initial Design Document".
+
+Assumptions (adjust the constants below to match your project):
+  * URL names: create_staff_account, edit_account, delete_account
+  * Templates: staff/create_staff_account.html, staff/edit_account.html,
+               staff/delete_account_confirm.html
+  * Groups: "Instructor" and "TA"
+  * Non-superusers get 403 or 302; anonymous users get 302 to login.
+"""
+from unittest.mock import patch
+
+from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth.models import Group
+from django.contrib.messages import get_messages
+from django.test import TestCase
+from django.urls import reverse
+
+User = get_user_model()
+
+CREATE_URL_NAME = "create_staff_account"
+EDIT_URL_NAME = "edit_account"
+DELETE_URL_NAME = "delete_account"
+
+CREATE_TEMPLATE = "staff/create_staff_account.html"
+EDIT_TEMPLATE = "staff/edit_account.html"
+DELETE_TEMPLATE = "staff/delete_account_confirm.html"
+
+PASSWORD = "S3cure-pass!"
+
+
+def message_text(response):
+    """All flash messages on a response, lower-cased and joined."""
+    return " | ".join(str(m).lower() for m in get_messages(response.wsgi_request))
+
+
+def assert_any_in(testcase, text, needles):
+    testcase.assertTrue(
+        any(n in text for n in needles),
+        f"None of {needles} found in messages: {text!r}",
+    )
+
+
+class BaseStaffTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.instructor_group, _ = Group.objects.get_or_create(name="Instructor")
+        cls.ta_group, _ = Group.objects.get_or_create(name="TA")
+
+        cls.admin = User.objects.create_superuser(
+            "admin", "admin@example.com", PASSWORD
+        )
+        cls.student = User.objects.create_user(
+            "student1", "student@example.com", PASSWORD
+        )
+        cls.instructor = User.objects.create_user(
+            "instr1", "instructor@example.com", PASSWORD,
+            first_name="Ian Instructor", is_staff=True,
+        )
+        cls.instructor.groups.add(cls.instructor_group)
+        cls.ta = User.objects.create_user(
+            "ta1", "ta@example.com", PASSWORD,
+            first_name="Tina TA", is_staff=True,
+        )
+        cls.ta.groups.add(cls.ta_group)
+
+    # helpers
+    def login_admin(self):
+        self.client.force_login(self.admin)
+
+    def create_url(self):
+        return reverse(CREATE_URL_NAME)
+
+    def edit_url(self, user_id):
+        return reverse(EDIT_URL_NAME, args=[user_id])
+
+    def delete_url(self, user_id):
+        return reverse(DELETE_URL_NAME, args=[user_id])
+
+    def post_create(self, **overrides):
+        data = {"name": "New Staff", "email": "new.staff@example.com", "role": "instructor"}
+        data.update(overrides)
+        return self.client.post(self.create_url(), data)
+
+    def post_edit(self, user, **overrides):
+        data = {
+            "name": "Edited Name",
+            "email": "edited@example.com",
+            "role": "ta",
+        }
+        data.update(overrides)
+        return self.client.post(self.edit_url(user.pk), data)
+
+
+# =====================================================================
+# 1. ACCESS CONTROL
+# =====================================================================
+class AccessControlAcceptanceTests(BaseStaffTestCase):
+    def protected_urls(self):
+        return {
+            "create": self.create_url(),
+            "edit": self.edit_url(self.ta.pk),
+            "delete": self.delete_url(self.ta.pk),
+        }
+
+    def test_anonymous_is_redirected_to_login(self):
+        for name, url in self.protected_urls().items():
+            for method in ("get", "post"):
+                with self.subTest(page=name, method=method):
+                    response = getattr(self.client, method)(url)
+                    self.assertEqual(response.status_code, 302)
+                    self.assertIn("login", response["Location"].lower())
+
+    def test_non_superusers_are_denied(self):
+        for label, user in [
+            ("student", self.student),
+            ("instructor", self.instructor),
+            ("ta", self.ta),
+        ]:
+            self.client.force_login(user)
+            for name, url in self.protected_urls().items():
+                for method in ("get", "post"):
+                    with self.subTest(user=label, page=name, method=method):
+                        response = getattr(self.client, method)(url)
+                        self.assertIn(response.status_code, (302, 403))
+                        if response.status_code == 302:
+                            # must not be a redirect into a successful action
+                            self.assertNotEqual(response["Location"], url)
+
+    def test_superuser_can_load_all_pages(self):
+        self.login_admin()
+        for name, url in self.protected_urls().items():
+            with self.subTest(page=name):
+                self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_non_superuser_cannot_create_account(self):
+        self.client.force_login(self.instructor)
+        before = User.objects.count()
+        response = self.post_create()
+        self.assertIn(response.status_code, (302, 403))
+        self.assertEqual(User.objects.count(), before)
+        self.assertFalse(User.objects.filter(email="new.staff@example.com").exists())
+
+    def test_non_superuser_cannot_edit_account(self):
+        self.client.force_login(self.instructor)
+        response = self.post_edit(self.ta)
+        self.assertIn(response.status_code, (302, 403))
+        self.ta.refresh_from_db()
+        self.assertEqual(self.ta.first_name, "Tina TA")
+        self.assertEqual(self.ta.email, "ta@example.com")
+        self.assertTrue(self.ta.groups.filter(name="TA").exists())
+
+    def test_non_superuser_cannot_delete_account(self):
+        self.client.force_login(self.instructor)
+        response = self.client.post(self.delete_url(self.ta.pk))
+        self.assertIn(response.status_code, (302, 403))
+        self.ta.refresh_from_db()
+        self.assertTrue(self.ta.is_active)
+        self.assertTrue(User.objects.filter(pk=self.ta.pk).exists())
+
+
+# =====================================================================
+# 2. CREATE STAFF ACCOUNT
+# =====================================================================
+class CreateStaffAccountAcceptanceTests(BaseStaffTestCase):
+    def setUp(self):
+        self.login_admin()
+
+    # ---- GET ----
+    def test_get_renders_empty_form(self):
+        response = self.client.get(self.create_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, CREATE_TEMPLATE)
+        self.assertFalse(response.context["form"].is_bound)
+
+    # ---- valid POST ----
+    def test_valid_instructor_creation(self):
+        before = User.objects.count()
+        response = self.post_create(
+            name="Grace Hopper", email="grace@example.com", role="instructor"
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(User.objects.count(), before + 1)
+
+        user = User.objects.get(email="grace@example.com")
+        self.assertEqual(user.first_name, "Grace Hopper")
+        self.assertTrue(user.is_staff)
+        self.assertFalse(user.is_superuser)
+        self.assertFalse(user.has_usable_password())
+        self.assertTrue(user.username)
+        self.assertEqual(list(user.groups.values_list("name", flat=True)), ["Instructor"])
+
+    def test_valid_ta_creation(self):
+        response = self.post_create(name="Alan T", email="alan@example.com", role="ta")
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="alan@example.com")
+        self.assertEqual(list(user.groups.values_list("name", flat=True)), ["TA"])
+
+    def test_success_message_is_recorded(self):
+        response = self.client.post(
+            self.create_url(),
+            {"name": "Msg Test", "email": "msg@example.com", "role": "ta"},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            list(get_messages(response.wsgi_request)), "Expected a success message"
+        )
+
+    def test_role_is_case_insensitive_and_trimmed(self):
+        for i, role in enumerate(["INSTRUCTOR", "Instructor", "  ta ", "TA"]):
+            with self.subTest(role=role):
+                response = self.post_create(
+                    name=f"Case {i}", email=f"case{i}@example.com", role=role
+                )
+                self.assertEqual(response.status_code, 302)
+                expected = "Instructor" if role.strip().lower() == "instructor" else "TA"
+                user = User.objects.get(email=f"case{i}@example.com")
+                self.assertTrue(user.groups.filter(name=expected).exists())
+
+    def test_email_whitespace_is_stripped(self):
+        response = self.post_create(email="  padded@example.com  ")
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(User.objects.filter(email="padded@example.com").exists())
+
+    def test_usernames_are_unique_for_same_name(self):
+        self.post_create(name="Same Name", email="same1@example.com")
+        self.post_create(name="Same Name", email="same2@example.com")
+        u1 = User.objects.get(email="same1@example.com")
+        u2 = User.objects.get(email="same2@example.com")
+        self.assertNotEqual(u1.username, u2.username)
+
+    def test_group_is_created_if_missing(self):
+        User.objects.filter(groups__name="Instructor").delete()
+        Group.objects.filter(name="Instructor").delete()
+        response = self.post_create(email="regroup@example.com", role="instructor")
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Group.objects.filter(name="Instructor").exists())
+
+    # ---- duplicate email ----
+    def test_duplicate_email_rejected(self):
+        before = User.objects.count()
+        response = self.post_create(email="instructor@example.com")
+        self.assertEqual(response.status_code, 200)  # form re-rendered
+        self.assertTemplateUsed(response, CREATE_TEMPLATE)
+        self.assertEqual(User.objects.count(), before)
+        combined = message_text(response) + " " + str(response.context["form"].errors).lower()
+        self.assertIn("already exists", combined)
+
+    def test_duplicate_email_is_case_insensitive(self):
+        before = User.objects.count()
+        response = self.post_create(email="INSTRUCTOR@Example.COM")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(User.objects.count(), before)
+
+    # ---- missing / invalid fields ----
+    def test_missing_fields_rejected(self):
+        for field in ("name", "email", "role"):
+            with self.subTest(missing=field):
+                before = User.objects.count()
+                response = self.post_create(**{field: ""})
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, CREATE_TEMPLATE)
+                self.assertEqual(User.objects.count(), before)
+                text = message_text(response) + " " + str(response.context["form"].errors).lower()
+                assert_any_in(self, text, ["required", "invalid", "pop up", "popup"])
+
+    def test_malformed_email_rejected(self):
+        for bad in ["plainaddress", "missing-at.example.com", "user@", "@example.com",
+                    "with space@example.com", "user@exa mple.com"]:
+            with self.subTest(email=bad):
+                before = User.objects.count()
+                response = self.post_create(email=bad)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(User.objects.count(), before)
+                text = message_text(response) + " " + str(response.context["form"].errors).lower()
+                assert_any_in(self, text, ["email", "valid", "pop up", "popup"])
+
+    def test_invalid_role_rejected(self):
+        for bad in ["student", "admin", "superuser", "professor"]:
+            with self.subTest(role=bad):
+                before = User.objects.count()
+                response = self.post_create(role=bad)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(User.objects.count(), before)
+                text = message_text(response) + " " + str(response.context["form"].errors).lower()
+                assert_any_in(self, text, ["invalid", "valid choice", "pop up", "popup"])
+
+    def test_name_longer_than_150_chars_rejected(self):
+        before = User.objects.count()
+        response = self.post_create(name="x" * 151)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(User.objects.count(), before)
+
+    def test_no_user_or_group_membership_on_invalid_post(self):
+        memberships = User.groups.through.objects.count()
+        self.post_create(email="not-an-email")
+        self.assertEqual(User.groups.through.objects.count(), memberships)
+
+    def test_created_account_cannot_login_without_password_reset(self):
+        self.post_create(email="nopass@example.com")
+        user = User.objects.get(email="nopass@example.com")
+        self.assertIsNone(authenticate(username=user.username, password=""))
+        self.assertIsNone(authenticate(username=user.username, password=PASSWORD))
+
+
+# =====================================================================
+# 3. EDIT STAFF ACCOUNT
+# =====================================================================
+class EditAccountAcceptanceTests(BaseStaffTestCase):
+    def setUp(self):
+        self.login_admin()
+
+    # ---- GET ----
+    def test_get_prepopulates_current_values(self):
+        response = self.client.get(self.edit_url(self.ta.pk))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, EDIT_TEMPLATE)
+        initial = response.context["form"].initial
+        self.assertEqual(initial["name"], "Tina TA")
+        self.assertEqual(initial["email"], "ta@example.com")
+        self.assertEqual(str(initial["role"]).lower(), "ta")
+
+    def test_get_prepopulates_instructor_role(self):
+        response = self.client.get(self.edit_url(self.instructor.pk))
+        self.assertEqual(str(response.context["form"].initial["role"]).lower(), "instructor")
+
+    # ---- missing account ----
+    def test_missing_account_reports_not_found(self):
+        for method in ("get", "post"):
+            with self.subTest(method=method):
+                response = getattr(self.client, method)(self.edit_url(99999))
+                self.assertNotEqual(response.status_code, 500)
+                self.assertIn("could not be found", message_text(response))
+
+    def test_missing_account_does_not_mutate_records(self):
+        users = list(User.objects.order_by("pk").values_list("pk", "first_name", "email"))
+        self.client.post(self.edit_url(99999), {"name": "X", "email": "x@example.com", "role": "ta"})
+        self.assertEqual(
+            users, list(User.objects.order_by("pk").values_list("pk", "first_name", "email"))
+        )
+
+    # ---- valid POST ----
+    def test_valid_edit_updates_name_email_and_role(self):
+        response = self.post_edit(
+            self.ta, name="Tina Promoted", email="tina.new@example.com", role="instructor"
+        )
+        self.assertIn(response.status_code, (200, 302))
+        self.ta.refresh_from_db()
+        self.assertEqual(self.ta.first_name, "Tina Promoted")
+        self.assertEqual(self.ta.email, "tina.new@example.com")
+        self.assertEqual(
+            list(self.ta.groups.values_list("name", flat=True)), ["Instructor"]
+        )  # TA group replaced, not appended
+
+    def test_instructor_can_be_changed_to_ta(self):
+        self.post_edit(self.instructor, role="ta")
+        self.assertEqual(
+            list(self.instructor.groups.values_list("name", flat=True)), ["TA"]
+        )
+
+    def test_success_message_recorded(self):
+        response = self.client.post(
+            self.edit_url(self.ta.pk),
+            {"name": "Ok Name", "email": "ok@example.com", "role": "ta"},
+            follow=True,
+        )
+        self.assertTrue(list(get_messages(response.wsgi_request)))
+
+    def test_keeping_own_email_is_valid(self):
+        response = self.post_edit(self.ta, name="Same Email", email="ta@example.com", role="ta")
+        self.assertIn(response.status_code, (200, 302))
+        self.ta.refresh_from_db()
+        self.assertEqual(self.ta.first_name, "Same Email")
+        self.assertEqual(self.ta.email, "ta@example.com")
+
+    def test_own_email_with_different_case_is_valid(self):
+        self.post_edit(self.ta, name="Case Mail", email="TA@Example.com", role="ta")
+        self.ta.refresh_from_db()
+        self.assertEqual(self.ta.first_name, "Case Mail")
+
+    # ---- collisions ----
+    def test_email_belonging_to_another_account_rejected(self):
+        response = self.post_edit(self.ta, email="instructor@example.com")
+        self.assertEqual(response.status_code, 200)
+        self.ta.refresh_from_db()
+        self.assertEqual(self.ta.email, "ta@example.com")
+        text = message_text(response) + " " + str(response.context["form"].errors).lower()
+        self.assertIn("already exists", text)
+
+    # ---- blank fields ----
+    def test_blank_fields_report_missing_field_popup_and_leave_db_unchanged(self):
+        for field in ("name", "email", "role"):
+            for blank in ("", "   "):
+                with self.subTest(field=field, value=repr(blank)):
+                    response = self.post_edit(self.ta, **{field: blank})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTemplateUsed(response, EDIT_TEMPLATE)
+                    self.assertIn("missing field pop up", message_text(response))
+                    self.ta.refresh_from_db()
+                    self.assertEqual(self.ta.first_name, "Tina TA")
+                    self.assertEqual(self.ta.email, "ta@example.com")
+                    self.assertEqual(
+                        list(self.ta.groups.values_list("name", flat=True)), ["TA"]
+                    )
+
+    def test_invalid_role_and_malformed_email_rejected(self):
+        for overrides in ({"role": "admin"}, {"email": "not-an-email"}):
+            with self.subTest(overrides=overrides):
+                response = self.post_edit(self.ta, **overrides)
+                self.assertEqual(response.status_code, 200)
+                self.ta.refresh_from_db()
+                self.assertEqual(self.ta.email, "ta@example.com")
+                self.assertEqual(
+                    list(self.ta.groups.values_list("name", flat=True)), ["TA"]
+                )
+
+    # ---- persistence failure ----
+    def test_database_failure_shows_error_and_rolls_back(self):
+        with patch.object(User, "save", side_effect=Exception("db down")):
+            response = self.post_edit(
+                self.ta, name="Should Not Save", email="nosave@example.com", role="instructor"
+            )
+        self.assertNotEqual(response.status_code, 500)
+        self.assertIn("unsuccessful edits try again later", message_text(response))
+        self.ta.refresh_from_db()
+        self.assertEqual(self.ta.first_name, "Tina TA")
+        self.assertEqual(self.ta.email, "ta@example.com")
+        self.assertEqual(list(self.ta.groups.values_list("name", flat=True)), ["TA"])
+
+
+# =====================================================================
+# 4. DELETE STAFF ACCOUNT
+# =====================================================================
+class DeleteAccountAcceptanceTests(BaseStaffTestCase):
+    def setUp(self):
+        self.login_admin()
+
+    def test_get_renders_confirmation_with_target_user(self):
+        response = self.client.get(self.delete_url(self.ta.pk))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, DELETE_TEMPLATE)
+        self.assertEqual(response.context["target_user"].pk, self.ta.pk)
+
+    def test_get_does_not_delete(self):
+        self.client.get(self.delete_url(self.ta.pk))
+        self.assertTrue(User.objects.filter(pk=self.ta.pk, is_active=True).exists())
+
+    def test_post_removes_or_deactivates_account(self):
+        response = self.client.post(self.delete_url(self.ta.pk))
+        self.assertEqual(response.status_code, 302)
+        remaining = User.objects.filter(pk=self.ta.pk).first()
+        self.assertTrue(
+            remaining is None or remaining.is_active is False,
+            "Account must be deleted or deactivated",
+        )
+
+    def test_deleted_account_can_no_longer_authenticate(self):
+        username = self.ta.username
+        self.client.post(self.delete_url(self.ta.pk))
+        self.assertIsNone(authenticate(username=username, password=PASSWORD))
+
+    def test_status_message_recorded(self):
+        response = self.client.post(self.delete_url(self.ta.pk), follow=True)
+        self.assertTrue(list(get_messages(response.wsgi_request)))
+
+    def test_other_accounts_untouched(self):
+        self.client.post(self.delete_url(self.ta.pk))
+        for user in (self.instructor, self.student, self.admin):
+            self.assertTrue(User.objects.filter(pk=user.pk, is_active=True).exists())
+
+    def test_group_memberships_removed_with_deleted_user(self):
+        pk = self.ta.pk
+        self.client.post(self.delete_url(pk))
+        if not User.objects.filter(pk=pk).exists():
+            self.assertFalse(User.groups.through.objects.filter(user_id=pk).exists())
+
+    def test_nonexistent_account_does_not_crash(self):
+        for method in ("get", "post"):
+            with self.subTest(method=method):
+                response = getattr(self.client, method)(self.delete_url(99999))
+                self.assertLess(response.status_code, 500)
+
+
+# =====================================================================
+# 5. DATABASE DESIGN (User / Group / User_groups)
+# =====================================================================
+class DatabaseDesignAcceptanceTests(BaseStaffTestCase):
+    def test_deleting_user_cascades_to_user_groups(self):
+        pk = self.instructor.pk
+        self.assertTrue(User.groups.through.objects.filter(user_id=pk).exists())
+        self.instructor.delete()
+        self.assertFalse(User.groups.through.objects.filter(user_id=pk).exists())
+        self.assertTrue(Group.objects.filter(name="Instructor").exists())  # group survives
+
+    def test_deleting_group_cascades_to_user_groups(self):
+        gid = self.ta_group.pk
+        self.ta_group.delete()
+        self.assertFalse(User.groups.through.objects.filter(group_id=gid).exists())
+        self.assertTrue(User.objects.filter(pk=self.ta.pk).exists())  # user survives
+
+    def test_user_can_hold_multiple_groups(self):
+        self.ta.groups.add(self.instructor_group)
+        self.assertEqual(self.ta.groups.count(), 2)
+
+    def test_group_names_are_unique(self):
+        from django.db import IntegrityError, transaction
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Group.objects.create(name="Instructor")
+
+    def test_new_staff_has_expected_flags(self):
+        self.login_admin()
+        self.post_create(email="flags@example.com")
+        user = User.objects.get(email="flags@example.com")
+        self.assertTrue(user.is_staff)
+        self.assertFalse(user.is_superuser)
+        self.assertTrue(user.is_active)
+        self.assertIsNotNone(user.date_joined)
+
+
+# =====================================================================
+# 6. FORM-LEVEL ACCEPTANCE (forms.py)
+# =====================================================================
+try:
+    from .forms import CreateStaffAccountForm, EditAccountForm  # type: ignore
+except ImportError:  # adjust to your app path, e.g. `from staff.forms import ...`
+    try:
+        from staff.forms import CreateStaffAccountForm, EditAccountForm  # type: ignore
+    except ImportError:
+        CreateStaffAccountForm = EditAccountForm = None
+
+
+class FormAcceptanceTests(BaseStaffTestCase):
+    def setUp(self):
+        if CreateStaffAccountForm is None:
+            self.skipTest("Could not import staff forms; fix the import path.")
+
+    def test_create_form_valid_data(self):
+        form = CreateStaffAccountForm(
+            {"name": "A B", "email": "ab@example.com", "role": "ta"}
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_create_form_required_fields(self):
+        form = CreateStaffAccountForm({})
+        self.assertFalse(form.is_valid())
+        self.assertEqual(set(form.errors), {"name", "email", "role"})
+
+    def test_create_form_strips_email_whitespace(self):
+        form = CreateStaffAccountForm(
+            {"name": "A B", "email": "  ab@example.com ", "role": "ta"}
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["email"], "ab@example.com")
+
+    def test_create_form_duplicate_email(self):
+        form = CreateStaffAccountForm(
+            {"name": "Dup", "email": "TA@example.com", "role": "ta"}
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("already exists", str(form.errors["email"]).lower())
+
+    def test_create_form_role_normalised(self):
+        for role in ("Instructor", " INSTRUCTOR ", "ta", "TA"):
+            with self.subTest(role=role):
+                form = CreateStaffAccountForm(
+                    {"name": "A", "email": f"{abs(hash(role))}@example.com", "role": role}
+                )
+                self.assertTrue(form.is_valid(), form.errors)
+
+    def test_create_form_invalid_role(self):
+        form = CreateStaffAccountForm(
+            {"name": "A", "email": "role@example.com", "role": "student"}
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("role", form.errors)
+
+    def test_edit_form_allows_targets_own_email(self):
+        form = EditAccountForm(
+            {"name": "Tina", "email": "ta@example.com", "role": "ta"},
+            target_user=self.ta,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_edit_form_blocks_other_users_email(self):
+        form = EditAccountForm(
+            {"name": "Tina", "email": "instructor@example.com", "role": "ta"},
+            target_user=self.ta,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("email", form.errors)
+
+    def test_edit_form_without_target_user_checks_all_emails(self):
+        form = EditAccountForm(
+            {"name": "X", "email": "ta@example.com", "role": "ta"}
+        )
+        self.assertFalse(form.is_valid())
+
+    def test_edit_form_invalid_role(self):
+        form = EditAccountForm(
+            {"name": "Tina", "email": "ta@example.com", "role": "admin"},
+            target_user=self.ta,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("role", form.errors)

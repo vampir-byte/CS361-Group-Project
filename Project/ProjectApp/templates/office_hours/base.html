@@ -1,0 +1,35 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Office Hours{% endblock %} | Office Hours</title>
+  <link rel="stylesheet" href="{% static 'office_hours/site.css' %}">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <div class="site-header-inner">
+      {% block brand %}<span class="brand">Office Hours</span>{% endblock %}
+      {% block header_actions %}
+        {% if user.is_authenticated %}
+          <nav class="site-nav" aria-label="Account">
+            {% block account_links %}{% endblock %}
+            <form method="post" action="{% url 'logout' %}">
+              {% csrf_token %}
+              <button class="header-button" type="submit">Log out</button>
+            </form>
+          </nav>
+        {% endif %}
+      {% endblock %}
+    </div>
+  </header>
+  <main id="main-content" class="site-main {% block main_class %}{% endblock %}" tabindex="-1">
+    {% for message in messages %}
+      <p class="notice {{ message.tags }}" {% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}role="alert"{% else %}role="status"{% endif %}>{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

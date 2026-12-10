@@ -1,21 +1,19 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <title>Admin Dashboard</title>
-  </head>
-  <body>
-    <main>
-      <h1>Admin Dashboard</h1>
-      <p>You are signed in.</p>
-      {% if user.is_active and user.role == "admin" %}
-        <p><a href="{% url 'courses:list' %}">Manage courses</a></p>
-        <p><a href="{% url 'create_staff_account' %}">Create Staff Account</a></p>
+{% extends 'accounts/dashboard.html' %}
+{% block dashboard_content %}
+  {% if user.is_active and user.role == 'admin' %}
+    <div class="dashboard-grid">
+      <section class="card task-card">
+        <h2>Courses</h2>
+        <p class="muted">Create courses, assign staff, and review their availability.</p>
+        <a class="button" href="{% url 'courses:list' %}">Manage courses</a>
+      </section>
+      {% if user.is_superuser %}
+        <section class="card task-card">
+          <h2>Staff accounts</h2>
+          <p class="muted">Add instructors and teaching assistants so they can be assigned to courses.</p>
+          <a class="button secondary" href="{% url 'create_staff_account' %}">Create staff account</a>
+        </section>
       {% endif %}
-      <form method="post" action="{% url 'logout' %}">
-        {% csrf_token %}
-        <button type="submit">Log out</button>
-      </form>
-    </main>
-  </body>
-</html>
+    </div>
+  {% endif %}
+{% endblock %}

@@ -1,20 +1,8 @@
-{% load static %}
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Courses{% endblock %} | Office Hours</title>
-  <link rel="stylesheet" href="{% static 'courses/courses.css' %}">
-</head>
-<body>
-<header>
-  <a href="{% url 'courses:list' %}">Office Hours · Courses</a>
-  {% if user.is_authenticated %}<a href="{% url 'admin_dashboard' %}">Dashboard</a>{% endif %}
-</header>
-<main>
-  {% for message in messages %}<p class="notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}
-  {% block content %}{% endblock %}
-</main>
-</body>
-</html>
+{% extends 'office_hours/base.html' %}
+{% block title %}Courses{% endblock %}
+{% block brand %}<a class="brand" href="{% url 'courses:list' %}">Office Hours</a>{% endblock %}
+{% block account_links %}
+  {% if user.is_active and user.role == 'admin' %}
+    <a href="{% url 'admin_dashboard' %}">Dashboard</a>
+  {% endif %}
+{% endblock %}

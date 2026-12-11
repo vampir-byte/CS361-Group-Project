@@ -2,6 +2,7 @@
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 
 
@@ -40,8 +41,19 @@ class EmailLoginForm(forms.Form):
 class CreateStaffAccountForm(forms.Form):
     """Validate the information needed to create an instructor or TA."""
 
-    name = forms.CharField(label="Full Name", max_length=150, required=True)
+    first_name = forms.CharField(label="Name", max_length=150, required=True)
+    last_name = forms.CharField(label="Last Name", max_length=150, required=True)
     email = forms.EmailField(label="Email Address", required=True)
+    password = forms.CharField(
+        label="Password",
+        widget=forms.PasswordInput,
+        strip=False,
+    )
+    confirm_password = forms.CharField(
+        label="Confirm Password",
+        widget=forms.PasswordInput,
+        strip=False,
+    )
     role = forms.CharField(
         max_length=20,
         required=True,
@@ -52,13 +64,46 @@ class CreateStaffAccountForm(forms.Form):
         ]),
     )
 
-    def clean_name(self):
-        name = self.cleaned_data.get("name", "").strip()
+    def clean_first_name(self):
+        first_name = " ".join(self.cleaned_data.get("first_name", "").split())
 
-        if not name:
+        if not first_name:
             raise ValidationError("Name is required.")
 
-        return name
+        return first_name
+
+    def clean_last_name(self):
+        last_name = " ".join(self.cleaned_data.get("last_name", "").split())
+
+        if not last_name:
+            raise ValidationError("Last name is required.")
+
+        return last_name
+
+    def clean_password(self):
+        password = self.cleaned_data.get("password", "")
+        email = self.cleaned_data.get("email", "")
+        first_name = self.cleaned_data.get("first_name", "")
+        last_name = self.cleaned_data.get("last_name", "")
+        user = User(
+            username=email,
+            email=email,
+            first_name=first_name,
+            last_name=last_name,
+        )
+
+        validate_password(password, user=user)
+        return password
+
+    def clean(self):
+        cleaned_data = super().clean()
+        password = cleaned_data.get("password")
+        confirm_password = cleaned_data.get("confirm_password")
+
+        if password and confirm_password and password != confirm_password:
+            self.add_error("confirm_password", "Passwords do not match.")
+
+        return cleaned_data
 
     def clean_email(self):
         email = self.cleaned_data.get("email", "").strip().lower()

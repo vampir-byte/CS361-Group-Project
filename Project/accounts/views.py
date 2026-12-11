@@ -6,6 +6,10 @@ from django.db import transaction
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib.auth.decorators import login_required
+from django.http import HttpResponseForbidden
+from django.contrib.auth import get_user_model
 
 from .forms import CreateStaffAccountForm, EmailLoginForm
 from .services import authenticate_user, end_user_session, get_dashboard_url_name, user_has_role
@@ -130,9 +134,11 @@ def create_staff_account(request):
         form = CreateStaffAccountForm(request.POST)
 
         if form.is_valid():
-            name = form.cleaned_data["name"]
+            first_name = form.cleaned_data["first_name"]
+            last_name = form.cleaned_data["last_name"]
             email = form.cleaned_data["email"]
             role = form.cleaned_data["role"]
+            password = form.cleaned_data["password"]
 
             if role == "instructor":
                 group_name = "Instructor"
@@ -148,13 +154,13 @@ def create_staff_account(request):
                     user = User.objects.create_user(
                         username=email,
                         email=email,
-                        first_name=name,
+                        first_name=first_name,
+                        last_name=last_name,
                         role=user_role,
                         is_staff=True,
+                        password=password,
                     )
 
-                    user.set_unusable_password()
-                    user.save()
                     user.groups.add(group)
 
                 messages.success(request, f"{group_name} account created successfully.")
@@ -167,3 +173,38 @@ def create_staff_account(request):
         form = CreateStaffAccountForm()
 
     return render(request, "accounts/staff/create_staff_account.html", {"form": form})
+
+@login_required
+def delete_account(request, user_id):
+    # Only administrators can delete accounts.
+    if not request.user.is_superuser:
+        return HttpResponseForbidden(
+            "You do not have permission to delete accounts."
+        )
+
+    # Find the account or return a 404 error.
+    user = get_object_or_404(
+        get_user_model(),
+        pk=user_id
+    )
+
+    # Display the confirmation page.
+    if request.method == "GET":
+        return render(
+            request,
+            "accounts/delete_account.html",
+            {"account": user}
+        )
+
+    # Process the confirmation.
+    if request.method == "POST":
+
+        # Deactivate the account only if deletion is confirmed.
+        if request.POST.get("confirm_delete") == "yes":
+            user.is_active = False
+            user.save()
+
+        # Return to the administrator dashboard.
+        return redirect("admin_dashboard")
+
+    return redirect("admin_dashboard")

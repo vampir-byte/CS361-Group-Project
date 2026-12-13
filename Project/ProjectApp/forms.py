@@ -2,6 +2,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.forms import formset_factory
 
+from . import services
 from .models import Course
 from .roles import INSTRUCTOR, STAFF_ACCOUNT_ROLES, TA
 
@@ -59,3 +60,42 @@ AvailabilityFormSet = formset_factory(
     AvailabilityForm, extra=0, min_num=1, validate_min=True,
     max_num=50, validate_max=True, absolute_max=50, can_delete=True,
 )
+
+
+class CourseChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, course):
+        return f"{course.course_number} — {course.course_name}"
+
+
+class OfficeHourProposalForm(forms.Form):
+    """PB-10 P12: one course, one date, a start and end time and a Teams/Zoom link.
+
+    Only the user's assigned courses can be chosen. The time and link rules
+    live in services.create_proposal; add_service_errors shows its messages.
+    """
+
+    course = CourseChoiceField(queryset=None, empty_label="Select a course")
+    date = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}))
+    start_time = forms.TimeField(widget=forms.TimeInput(attrs={"type": "time", "step": 900}))
+    end_time = forms.TimeField(widget=forms.TimeInput(attrs={"type": "time", "step": 900}))
+    # Not required here so an empty link gets the same message as a bad one.
+    meeting_url = forms.CharField(
+        label="Teams or Zoom link", required=False, max_length=500,
+        widget=forms.URLInput(attrs={"placeholder": "https://uwm.zoom.us/j/123456789"}),
+    )
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["course"].queryset = services.assigned_courses(user)
+
+    def add_service_errors(self, error):
+        """Put each message from create_proposal next to the field it is about."""
+        field_for = {
+            services.MSG_END_BEFORE_START: "end_time",
+            services.MSG_IN_PAST: "date",
+            services.MSG_NOT_MULTIPLE_OF_15: "end_time",
+            services.MSG_BAD_LINK: "meeting_url",
+            services.MSG_NOT_ASSIGNED: "course",
+        }
+        for message in error.messages:
+            self.add_error(field_for.get(message), message)

@@ -1,0 +1,19 @@
+{% extends 'office_hours/staff_base.html' %}
+{% block title %}Propose office hours{% endblock %}
+{% block main_class %}narrow{% endblock %}
+{% block content %}
+<p><a href="{% url 'my_office_hours' %}">← My office hours</a></p>
+<h1>Propose office hours</h1>
+<p>Choose one of your courses, a date, and start and end times on the quarter hour, in {{ timezone_label }}. An instructor reviews each proposal before students can see it.</p>
+<form method="post" novalidate>
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <section class="card">
+    {% for field in form %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+  </section>
+  <div class="actions">
+    <button type="submit">Submit for approval</button>
+    <a class="button secondary" href="{% url 'my_office_hours' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

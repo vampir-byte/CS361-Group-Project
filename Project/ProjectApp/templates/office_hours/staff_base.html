@@ -1,0 +1,9 @@
+{% extends 'office_hours/base.html' %}
+{% block account_links %}
+  {% if user.role == 'lecturer' %}
+    <a href="{% url 'lecturer_dashboard' %}">Dashboard</a>
+  {% elif user.role == 'ta' %}
+    <a href="{% url 'ta_dashboard' %}">Dashboard</a>
+  {% endif %}
+  <a href="{% url 'my_office_hours' %}">My office hours</a>
+{% endblock %}

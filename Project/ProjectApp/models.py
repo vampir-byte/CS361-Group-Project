@@ -90,9 +90,22 @@ class OfficeHour(TimeRange):
     class Status(models.TextChoices):
         SCHEDULED = "scheduled", "Scheduled"
         CANCELED = "canceled", "Canceled"
+        # PB-10: staff propose office hours; an instructor reviews them (PB-14).
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    # Statuses that hold the staff member's time, so new proposals may not overlap them.
+    BLOCKING_STATUSES = (Status.SCHEDULED, Status.PENDING, Status.APPROVED)
 
     assignment = models.ForeignKey(StaffAssignment, on_delete=models.CASCADE, related_name="office_hours")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.SCHEDULED)
+    meeting_url = models.URLField(max_length=500, blank=True)
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="reviewed_office_hours",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
 
     class Meta(TimeRange.Meta):
         abstract = False

@@ -134,19 +134,21 @@ def own_course_students(instructor, course=None):
     Lecturers see students in their courses; admins see all student accounts.
     Each student gets `taught_enrollments` for the manager's course scope.
     """
+    User = get_user_model()
+    if course is False:
+        return User.objects.none()
     admin = is_admin(instructor)
     courses = manageable_courses(instructor)
     scoped_courses = courses
     if course is not None:
         scoped_courses = courses.filter(pk=course.pk)
-    User = get_user_model()
     students = User.objects.filter(role=User.Role.STUDENT)
     if not admin or course is not None:
         students = students.filter(pk__in=_student_ids_in(scoped_courses))
     return students.order_by("last_name", "first_name", "email").prefetch_related(
         Prefetch(
             "course_enrollments",
-            queryset=Enrollment.objects.filter(course__in=courses)
+            queryset=Enrollment.objects.filter(course__in=scoped_courses)
             .select_related("course")
             .order_by("course__course_type", "course__course_number"),
             to_attr="taught_enrollments",

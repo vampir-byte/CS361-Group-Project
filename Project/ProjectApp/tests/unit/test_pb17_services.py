@@ -122,6 +122,20 @@ class OwnCourseStudentsTests(PB17ServiceData):
             {self.ada, self.alan},
         )
 
+    def test_course_filter_limits_prefetched_enrollments(self):
+        admin = get_user_model().objects.create_user(
+            username="admin@example.test", email="admin@example.test",
+            password=OLD_PASSWORD, role=get_user_model().Role.ADMIN,
+        )
+        ada = list(services.own_course_students(admin, self.cs431))[0]
+        self.assertEqual(
+            [enrollment.course for enrollment in ada.taught_enrollments],
+            [self.cs431],
+        )
+
+    def test_invalid_course_filter_returns_nobody(self):
+        self.assertEqual(list(services.own_course_students(self.instructor, False)), [])
+
 
 class GetOwnCourseStudentTests(PB17ServiceData):
     """3.3 get_own_course_student(instructor, student_id, lock=False)"""

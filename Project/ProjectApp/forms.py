@@ -243,8 +243,10 @@ class StudentFilterForm(forms.Form):
         self.fields["course"].queryset = manageable_courses(user)
 
     def selected_course(self):
-        if not self.is_valid():
+        if not self.is_bound:
             return None
+        if not self.is_valid():
+            return False
         return self.cleaned_data.get("course")
 
 

@@ -137,6 +137,12 @@ class StudentListTests(PB17TestData):
         self.assertContains(response, "grace.hopper@example.test")
         self.assertNotContains(response, "ada.lovelace@example.test")
 
+    def test_invalid_course_filter_returns_no_students(self):
+        response = self.client.get(self.list_url(), {"course": 999999})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "grace.hopper@example.test")
+        self.assertNotContains(response, "ada.lovelace@example.test")
+
     def test_message_when_no_students_are_enrolled(self):
         Enrollment.objects.filter(course=self.cs361).delete()
         response = self.client.get(self.list_url())

@@ -5,7 +5,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.forms import BaseFormSet, formset_factory
 
-from .access import taught_courses
+from .access import is_admin, manageable_courses, taught_courses
 from .models import Course, Section
 from .roles import INSTRUCTOR, STAFF_ACCOUNT_ROLES
 
@@ -236,13 +236,17 @@ class CourseChoiceField(forms.ModelChoiceField):
 class StudentFilterForm(forms.Form):
     course = CourseChoiceField(queryset=Course.objects.none(), required=False, empty_label="All my courses")
 
-    def __init__(self, data=None, *, instructor):
+    def __init__(self, data=None, *, user):
         super().__init__(data)
-        self.fields["course"].queryset = taught_courses(instructor)
+        if is_admin(user):
+            self.fields["course"].empty_label = "All courses"
+        self.fields["course"].queryset = manageable_courses(user)
 
     def selected_course(self):
-        if not self.is_valid():
+        if not self.is_bound:
             return None
+        if not self.is_valid():
+            return False
         return self.cleaned_data.get("course")
 
 

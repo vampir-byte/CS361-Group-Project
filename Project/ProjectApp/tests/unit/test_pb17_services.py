@@ -98,6 +98,44 @@ class OwnCourseStudentsTests(PB17ServiceData):
         get_user_model().objects.filter(pk=self.instructor.pk).update(is_active=False)
         self.assertEqual(list(services.own_course_students(self.reload(self.instructor))), [])
 
+    def test_admin_gets_all_student_accounts_including_unenrolled_students(self):
+        admin = get_user_model().objects.create_user(
+            username="admin@example.test", email="admin@example.test",
+            password=OLD_PASSWORD, role=get_user_model().Role.ADMIN,
+        )
+        unenrolled = get_user_model().objects.create_user(
+            username="unenrolled@example.test", email="unenrolled@example.test",
+            password=OLD_PASSWORD, role=get_user_model().Role.STUDENT,
+        )
+        self.assertEqual(
+            set(services.own_course_students(admin)),
+            {self.grace, self.ada, self.alan, unenrolled},
+        )
+
+    def test_admin_can_filter_students_by_any_course(self):
+        admin = get_user_model().objects.create_user(
+            username="admin@example.test", email="admin@example.test",
+            password=OLD_PASSWORD, role=get_user_model().Role.ADMIN,
+        )
+        self.assertEqual(
+            set(services.own_course_students(admin, self.cs431)),
+            {self.ada, self.alan},
+        )
+
+    def test_course_filter_limits_prefetched_enrollments(self):
+        admin = get_user_model().objects.create_user(
+            username="admin@example.test", email="admin@example.test",
+            password=OLD_PASSWORD, role=get_user_model().Role.ADMIN,
+        )
+        ada = list(services.own_course_students(admin, self.cs431))[0]
+        self.assertEqual(
+            [enrollment.course for enrollment in ada.taught_enrollments],
+            [self.cs431],
+        )
+
+    def test_invalid_course_filter_returns_nobody(self):
+        self.assertEqual(list(services.own_course_students(self.instructor, False)), [])
+
 
 class GetOwnCourseStudentTests(PB17ServiceData):
     """3.3 get_own_course_student(instructor, student_id, lock=False)"""
@@ -122,6 +160,13 @@ class GetOwnCourseStudentTests(PB17ServiceData):
 
     def test_lock_returns_the_same_student(self):
         self.assertEqual(services.get_own_course_student(self.instructor, self.grace.pk, lock=True), self.grace)
+
+    def test_admin_can_get_any_student_account(self):
+        admin = get_user_model().objects.create_user(
+            username="admin@example.test", email="admin@example.test",
+            password=OLD_PASSWORD, role=get_user_model().Role.ADMIN,
+        )
+        self.assertEqual(services.get_own_course_student(admin, self.alan.pk), self.alan)
 
 
 class EmailInUseTests(PB17ServiceData):

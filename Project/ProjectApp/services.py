@@ -7,7 +7,7 @@ from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
 
-from .access import taught_courses
+from .access import is_admin, manageable_courses, taught_courses
 from .models import Course, Enrollment, Section, StaffAssignment
 from .roles import INSTRUCTOR, can_fill_staff_role, is_administrator, is_active_staff
 
@@ -129,38 +129,42 @@ def _student_ids_in(courses):
 
 
 def own_course_students(instructor, course=None):
-    """Students enrolled in the instructor's courses (or one of them), each once.
+    """Students manageable by the account, optionally filtered to one course.
 
-    Each student gets `taught_enrollments`: their enrollments in those courses, with the course.
+    Lecturers see students in their courses; admins see all student accounts.
+    Each student gets `taught_enrollments` for the manager's course scope.
     """
-    courses = taught_courses(instructor)
-    if course is not None:
-        courses = courses.filter(pk=course.pk)
     User = get_user_model()
-    return (
-        User.objects.filter(role=User.Role.STUDENT, pk__in=_student_ids_in(courses))
-        .order_by("last_name", "first_name", "email")
-        .prefetch_related(
-            Prefetch(
-                "course_enrollments",
-                queryset=Enrollment.objects.filter(course__in=taught_courses(instructor))
-                .select_related("course")
-                .order_by("course__course_type", "course__course_number"),
-                to_attr="taught_enrollments",
-            )
+    if course is False:
+        return User.objects.none()
+    admin = is_admin(instructor)
+    courses = manageable_courses(instructor)
+    scoped_courses = courses
+    if course is not None:
+        scoped_courses = courses.filter(pk=course.pk)
+    students = User.objects.filter(role=User.Role.STUDENT)
+    if not admin or course is not None:
+        students = students.filter(pk__in=_student_ids_in(scoped_courses))
+    return students.order_by("last_name", "first_name", "email").prefetch_related(
+        Prefetch(
+            "course_enrollments",
+            queryset=Enrollment.objects.filter(course__in=scoped_courses)
+            .select_related("course")
+            .order_by("course__course_type", "course__course_number"),
+            to_attr="taught_enrollments",
         )
     )
 
 
 def get_own_course_student(instructor, student_id, lock=False):
-    """The student, only if enrolled in a course the instructor teaches.
+    """The student, within the manager's course scope or any student for admins.
 
     A missing student is refused the same way, so the page does not reveal which accounts exist.
     """
     User = get_user_model()
-    rows = User.objects.filter(
-        pk=student_id, role=User.Role.STUDENT, pk__in=_student_ids_in(taught_courses(instructor)),
-    )
+    rows = User.objects.filter(pk=student_id, role=User.Role.STUDENT)
+    if not is_admin(instructor):
+        rows = rows.filter(pk__in=_student_ids_in(taught_courses(instructor)))
     if lock:
         rows = rows.select_for_update()
     student = rows.first()

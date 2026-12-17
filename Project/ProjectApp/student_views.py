@@ -8,19 +8,19 @@ from django.views import View
 from django.views.decorators.cache import never_cache
 
 from . import services
-from .access import InstructorRequiredMixin
+from .access import StudentManagementRequiredMixin
 from .forms import EditStudentForm, ResetStudentPasswordForm, StudentFilterForm
 
 
-class StudentPageMixin(InstructorRequiredMixin):
-    permission_denied_message = "Only instructors can manage students."
+class StudentPageMixin(StudentManagementRequiredMixin):
+    permission_denied_message = "Only instructors and admins can manage students."
 
 
 class StudentListView(StudentPageMixin, View):
     """P17 Students."""
 
     def get(self, request):
-        filter_form = StudentFilterForm(request.GET or None, instructor=request.user)
+        filter_form = StudentFilterForm(request.GET or None, user=request.user)
         students = services.own_course_students(request.user, filter_form.selected_course())
         return render(request, "students/list.html", {"filter_form": filter_form, "students": students})
 

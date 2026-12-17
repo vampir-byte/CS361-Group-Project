@@ -22,7 +22,7 @@ MSG_UPDATED = "Student account updated."
 MSG_SHOWN_ONCE = "Give this password to the student privately. It will not be shown again."
 MSG_CONFIRM = "Check the box to confirm the password reset."
 MSG_NOT_YOUR_STUDENT = "You can only manage students in the courses you teach."
-MSG_INSTRUCTORS_ONLY = "Only instructors can manage students."
+MSG_NOT_STUDENT_MANAGER = "Only instructors and admins can manage students."
 MSG_EMAIL_TAKEN = "Another account already uses this email."
 MSG_EMAIL_INVALID = "Enter a valid email address."
 MSG_EMPTY_LIST = "No students are enrolled in your courses."
@@ -137,10 +137,57 @@ class StudentListTests(PB17TestData):
         self.assertContains(response, "grace.hopper@example.test")
         self.assertNotContains(response, "ada.lovelace@example.test")
 
+    def test_invalid_course_filter_returns_no_students(self):
+        response = self.client.get(self.list_url(), {"course": 999999})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "grace.hopper@example.test")
+        self.assertNotContains(response, "ada.lovelace@example.test")
+
     def test_message_when_no_students_are_enrolled(self):
         Enrollment.objects.filter(course=self.cs361).delete()
         response = self.client.get(self.list_url())
         self.assertContains(response, MSG_EMPTY_LIST)
+
+
+class AdminStudentManagementTests(PB17TestData):
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def test_admin_dashboard_links_to_student_management(self):
+        response = self.client.get(reverse("admin_dashboard"))
+        self.assertContains(response, f'href="{self.list_url()}">Manage students</a>')
+
+    def test_admin_can_manage_students_across_courses_and_unenrolled_accounts(self):
+        User = get_user_model()
+        unenrolled = User.objects.create_user(
+            username="unenrolled@example.test", email="unenrolled@example.test",
+            password=OLD_PASSWORD, role=User.Role.STUDENT,
+        )
+
+        response = self.client.get(self.list_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'href="{reverse("admin_dashboard")}">Dashboard</a>')
+        for student in (self.grace, self.ada, self.alan, unenrolled):
+            with self.subTest(student=student.email):
+                self.assertContains(response, student.email)
+                self.assertContains(response, self.edit_url(student.pk))
+                self.assertContains(response, self.reset_url(student.pk))
+
+    def test_admin_can_open_edit_and_password_reset_for_students_outside_own_courses(self):
+        edit_response = self.client.post(
+            self.edit_url(self.alan.pk),
+            self.edit_data(first_name="Alan Mathison", email=self.alan.email),
+            follow=True,
+        )
+        reset_response = self.client.get(self.reset_url(self.alan.pk))
+
+        self.assertEqual(edit_response.status_code, 200)
+        self.assertContains(edit_response, MSG_UPDATED)
+        self.alan.refresh_from_db()
+        self.assertEqual(self.alan.first_name, "Alan Mathison")
+        self.assertEqual(reset_response.status_code, 200)
+        self.assertContains(reset_response, "Reset student password")
 
 
 class EditStudentInformationTests(PB17TestData):
@@ -378,17 +425,17 @@ class OtherRolesDeniedTests(PB17TestData):
     def all_pages(self):
         return (self.list_url(), self.edit_url(self.grace.pk), self.reset_url(self.grace.pk))
 
-    def test_ta_student_and_admin_are_denied(self):
-        for account in (self.ta, self.grace, self.admin):
+    def test_ta_and_student_are_denied(self):
+        for account in (self.ta, self.grace):
             self.client.force_login(account)
             for url in self.all_pages():
                 with self.subTest(account=account.email, url=url):
                     response = self.client.get(url)
                     self.assertEqual(response.status_code, 403)
-                    self.assertContains(response, MSG_INSTRUCTORS_ONLY, status_code=403)
+                    self.assertContains(response, MSG_NOT_STUDENT_MANAGER, status_code=403)
 
     def test_denied_roles_cannot_change_anything(self):
-        for account in (self.ta, self.ada, self.admin):
+        for account in (self.ta, self.ada):
             self.client.force_login(account)
             with self.subTest(account=account.email):
                 edit = self.client.post(self.edit_url(self.grace.pk), self.edit_data(first_name="Changed"))

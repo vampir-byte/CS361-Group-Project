@@ -2,5 +2,9 @@
 {% block title %}Students{% endblock %}
 {% block brand %}<a class="brand" href="{% url 'students' %}">Office Hours</a>{% endblock %}
 {% block account_links %}
-  <a href="{% url 'lecturer_dashboard' %}">Dashboard</a>
+  {% if user.role == 'admin' %}
+    <a href="{% url 'admin_dashboard' %}">Dashboard</a>
+  {% else %}
+    <a href="{% url 'lecturer_dashboard' %}">Dashboard</a>
+  {% endif %}
 {% endblock %}

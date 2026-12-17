@@ -1,6 +1,6 @@
 {% extends 'students/base.html' %}
 {% block content %}
-<div class="heading"><div><p class="eyebrow">Instructor</p><h1>Students</h1></div></div>
+<div class="heading"><div><p class="eyebrow">{% if user.role == 'admin' %}Administrator{% else %}Instructor{% endif %}</p><h1>Students</h1></div></div>
 <form class="search" method="get">
   <label for="{{ filter_form.course.id_for_label }}">Course</label>
   <div>{{ filter_form.course }}<button>Filter</button><a href="{% url 'students' %}">Clear</a></div>
@@ -19,7 +19,7 @@
       </td>
     </tr>
   {% empty %}
-    <tr><td colspan="4">No students are enrolled in your courses.</td></tr>
+    <tr><td colspan="4">{% if user.role == 'admin' %}No student accounts found.{% else %}No students are enrolled in your courses.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>

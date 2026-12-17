@@ -3,8 +3,9 @@
 
 This is NOT the main way to start the project (see README.md for the standard
 setup). It asks whether you want to create a new admin account (an account
-that is both a Django superuser and has the project's "admin" role), then
-applies any pending migrations and starts the Django development server.
+that is both a Django superuser and has the project's "admin" role), applies
+any pending migrations, optionally runs the full test suite, and starts the
+Django development server.
 
 Usage:
     python start.py
@@ -22,6 +23,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.join(ROOT, "Project")
 
 CREATE_ADMIN_SNIPPET = """
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from accounts.models import User
 
 email = {email!r}
@@ -29,17 +32,23 @@ password = {password!r}
 
 if User.objects.filter(email__iexact=email).exists() or User.objects.filter(username=email).exists():
     print("An account with that email already exists. No account was created.")
-    raise SystemExit(1)
-
-User.objects.create_user(
-    username=email,
-    email=email,
-    password=password,
-    role=User.Role.ADMIN,
-    is_staff=True,
-    is_superuser=True,
-)
-print("Created admin account:", email)
+else:
+    user = User(username=email, email=email, role=User.Role.ADMIN)
+    try:
+        validate_password(password, user=user)
+    except ValidationError as error:
+        for message in error.messages:
+            print("Password does not meet the project requirements:", message)
+    else:
+        User.objects.create_superuser(
+            username=email,
+            email=email,
+            password=password,
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_superuser=True,
+        )
+        print("Created admin account:", email)
 """
 
 
@@ -71,6 +80,16 @@ def create_admin_account():
     )
 
 
+def run_tests():
+    """Run all discovered Django tests and stop startup if any tests fail."""
+    print("Running all Django tests...")
+    try:
+        run_manage("test")
+    except subprocess.CalledProcessError:
+        print("Tests failed. The development server will not be started.")
+        sys.exit(1)
+
+
 def main():
     if not os.path.isdir(PROJECT_DIR):
         print(f"Could not find the Project directory at {PROJECT_DIR}")
@@ -88,12 +107,16 @@ def main():
         )
         sys.exit(1)
 
+    print("Applying database migrations...")
+    run_manage("migrate")
+
     answer = input("Create a new admin account? [y/N]: ").strip().lower()
     if answer in ("y", "yes"):
         create_admin_account()
 
-    print("Applying database migrations...")
-    run_manage("migrate")
+    answer = input("Run all tests before starting the server? [y/N]: ").strip().lower()
+    if answer in ("y", "yes"):
+        run_tests()
 
     print("Starting development server on http://127.0.0.1:8000/ ...")
     try:

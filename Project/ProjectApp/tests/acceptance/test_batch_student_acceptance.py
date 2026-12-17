@@ -230,7 +230,7 @@ class BatchStudentAccountTests(TestCase):
         ))
         with patch.object(
             services, "enroll_student", side_effect=[None, DatabaseError("Simulated write failure")],
-        ):
+        ), self.assertLogs("ProjectApp.views", level="ERROR"):
             response = self.client.post(self.batch_url, data)
         self.assertEqual(response.status_code, 200)
         self.assertFalse(get_user_model().objects.filter(email__iexact="first@example.com").exists())

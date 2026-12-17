@@ -58,6 +58,19 @@ class IsInstructorTests(AccessData):
         self.assertFalse(access.is_instructor(AnonymousUser()))
 
 
+class CanManageStudentsTests(AccessData):
+    def test_active_lecturers_and_admins_can_manage_students(self):
+        for user in (self.instructor, self.admin):
+            with self.subTest(role=user.role):
+                self.assertTrue(access.can_manage_students(user))
+
+    def test_other_roles_inactive_users_and_anonymous_users_cannot_manage_students(self):
+        inactive_admin = self.deactivate(self.admin)
+        for user in (self.ta, self.student, inactive_admin, AnonymousUser()):
+            with self.subTest(user=str(user)):
+                self.assertFalse(access.can_manage_students(user))
+
+
 class TaughtCoursesTests(AccessData):
     """3.1 taught_courses(instructor)"""
 

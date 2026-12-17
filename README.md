@@ -79,6 +79,12 @@ Sprint 1 design and acceptance notes are in
 
 ## Verify
 
+To run all tests, from `Project/`:
+
+```sh
+python manage.py test
+```
+
 From `Project/`:
 
 ```sh
